@@ -60,6 +60,8 @@ button:active,.btn:active{transform:scale(.88)}
 @keyframes hop{50%{transform:translateY(-14px)}}
 #stage .angry{font-size:18px;font-weight:600;background:#fff;color:#ff5c8a;padding:2px 10px;border-radius:99px;white-space:nowrap}
 @keyframes mad{25%{transform:translateX(-4px) rotate(-5deg)}75%{transform:translateX(4px) rotate(5deg)}}
+#strip .vid,#strip video{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center}
+.film{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:52px;background:#43213a}
 .heart{position:fixed;bottom:-40px;color:var(--pink);opacity:.45;animation:float linear infinite;pointer-events:none}
 @keyframes float{to{transform:translateY(-110vh) rotate(40deg)}}
 @keyframes beat{15%{transform:scale(1.2)}30%{transform:scale(1)}}
@@ -81,7 +83,7 @@ button:active,.btn:active{transform:scale(.88)}
 </section>
 <section id="box" hidden>
 <h1 id="title"></h1>
-<label class="btn go">Add photos<input id="file" type="file" accept="image/*" multiple hidden></label>
+<label class="btn go">Add photos & videos<input id="file" type="file" accept="image/*,video/*" multiple hidden></label>
 <button id="lockBtn">Lock 🔒</button>
 <p><button id="other"></button></p><p id="status"></p>
 <div id="grid"></div>
@@ -91,7 +93,7 @@ button:active,.btn:active{transform:scale(.88)}
 <script>
 const $=id=>document.getElementById(id);
 for(let i=0;i<14;i++){const h=document.createElement('div');h.className='heart';h.textContent='💕';h.style.cssText=`left:${Math.random()*95}%;font-size:${14+Math.random()*28}px;animation-duration:${7+Math.random()*8}s;animation-delay:-${Math.random()*10}s`;document.body.append(h)}
-let db,base,who,key,meta,pin='',first='',ids=[],urls=[],busy=true,session=0;
+let db,base,who,key,meta,pin='',first='',ids=[],items=[],urls=[],busy=true,session=0;
 const enc=b=>{let t='';new Uint8Array(b).forEach(x=>t+=String.fromCharCode(x));return btoa(t)};
 const dec=t=>Uint8Array.from(atob(t),c=>c.charCodeAt(0));
 const doc=id=>db.doc(base+who+'/'+id);
@@ -114,6 +116,7 @@ async function cloudDb(){
  };
 }
 function ready(){$('login').hidden=true;$('who').hidden=$('pad').hidden=false;$('msg').textContent='Who’s there?';busy=false}
+const PART=600000,LIMIT=10*1048576;
 async function start(){
  $('who').hidden=$('pad').hidden=true;
  try{db=await cloudDb();base='box/';ck=await keep();
@@ -150,39 +153,61 @@ async function press(n){
 async function open(){view=who;$('title').textContent=who==='anis'?'Anis’s memories of Riri 🌸':'Riri’s memories of Anis 🌸';$('lock').hidden=true;$('box').hidden=false;await render()}
 async function render(){
  const s=++session;const mine=view===who,them=who==='anis'?'Riri':'Anis';$('other').textContent=mine?'See '+them+'’s photos 👀':'Back to my photos';$('title').textContent=mine?'My photos 🌸':them+'’s photos 🌸';$('del').hidden=!mine;const all=(await db.collection(base+view).get()).docs.filter(d=>d.id!=='meta').sort((a,b)=>a.id<b.id?-1:1);
- urls.forEach(URL.revokeObjectURL);urls=[];ids=[];$('grid').textContent='';
+ urls.forEach(URL.revokeObjectURL);urls=[];ids=[];$('grid').textContent='';items=[];
  $('status').textContent=all.length?'':'No photos yet. Add your first one 💕';
  for(const [i,d] of all.entries()){const id=d.id;
-  const data=await unseal(d.data(),ck);
-  if(s!==session||!key)return;
-  const url=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));urls.push(url);
+  const x=d.data();let url=null;
+  if(!x.v){const data=await unseal(x,ck);if(s!==session||!key)return;url=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));urls.push(url)}
+  items[i]={id,url,n:x.n,type:x.type,owner:view};
   const b=document.createElement('div');b.className='pola';b.style.animationDelay=i*.07+'s';b.style.rotate=(i%2?3:-3)+'deg';b.tabIndex=0;
-  const img=new Image();img.src=url;img.alt='Photo '+(i+1);b.append(img);
+  let img;if(url){img=new Image();img.src=url;img.alt='Photo '+(i+1)}else{img=document.createElement('div');img.className='film';img.textContent='🎬'}b.append(img);
   b.onclick=()=>show(i);
   ids[i]=id;
   $('grid').append(b);
  }
 }
+function slide(it){
+ if(it.url){const m=new Image();m.src=it.url;m.alt='Photo';return m}
+ const box=document.createElement('div');box.className='vid';
+ const b=document.createElement('button');b.className='go';b.textContent='▶ Play video';box.append(b);
+ b.onclick=async()=>{b.disabled=true;const s=session;
+  try{const parts=[];for(let c=0;c<it.n;c++){b.textContent='Loading… '+Math.round(c/it.n*100)+'%';const snap=await db.doc(base+it.owner+'_v/'+it.id+'_'+c).get();parts.push(await unseal(snap.data(),ck));if(s!==session||!box.isConnected)return}
+   const v=document.createElement('video');v.controls=true;v.playsInline=true;v.src=URL.createObjectURL(new Blob(parts,{type:it.type}));urls.push(v.src);box.replaceWith(v);v.play().catch(()=>{})}
+  catch(e){b.disabled=false;b.textContent='Couldn’t load. Tap to retry'}
+ };
+ return box;
+}
 function show(i){
- $('strip').replaceChildren(...urls.map(u=>{const m=new Image();m.src=u;m.alt='Photo';return m}));
+ $('strip').replaceChildren(...items.map(slide));
  $('view').hidden=false;$('strip').scrollLeft=i*$('strip').clientWidth;$('del').textContent='Delete';
 }
 const at=()=>Math.round($('strip').scrollLeft/$('strip').clientWidth);
-let last=0;$('strip').onscroll=()=>{if(at()!==last){last=at();$('del').textContent='Delete'}};
+let last=0;$('strip').onscroll=()=>{document.querySelectorAll('#strip video').forEach((v,_)=>{if(v!==$('strip').children[at()])v.pause()});if(at()!==last){last=at();$('del').textContent='Delete'}};
 async function shrink(f){const bmp=await createImageBitmap(f);let size=1100,out;
  do{const r=Math.min(1,size/Math.max(bmp.width,bmp.height)),c=document.createElement('canvas');c.width=bmp.width*r;c.height=bmp.height*r;c.getContext('2d').drawImage(bmp,0,0,c.width,c.height);out=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.75));size*=.8}while(out.size>150000);
  return out.arrayBuffer()}
 $('file').onchange=async e=>{
  const files=[...e.target.files],k=key,w=who;e.target.value='';if(!k)return;let failed=0;
  $('status').textContent='Saving… ✨';
- for(const f of files){try{const x=await seal(await shrink(f),ck);await db.doc(base+w+'/p'+Date.now()+Math.random().toString(36).slice(2,6)).set(x)}catch(err){failed++}}
- if(!key||who!==w)return;await render();if(failed)$('status').textContent=failed+' photo(s) didn’t save. Free some space and try again.';
+ let note='';
+ for(const f of files){const id='p'+Date.now()+Math.random().toString(36).slice(2,6);
+  try{
+   if(!f.type.startsWith('video/')){await db.doc(base+w+'/'+id).set(await seal(await shrink(f),ck));continue}
+   if(f.size>LIMIT){note='A video was over 10 MB. Trim it or send a shorter one.';continue}
+   const n=Math.ceil(f.size/PART);
+   try{
+    for(let c=0;c<n;c++){$('status').textContent='Saving video… '+Math.round(c/n*100)+'%';await db.doc(base+w+'_v/'+id+'_'+c).set(await seal(await f.slice(c*PART,(c+1)*PART).arrayBuffer(),ck))}
+    await db.doc(base+w+'/'+id).set({v:1,n,type:f.type})
+   }catch(err){for(let c=0;c<n;c++)db.doc(base+w+'_v/'+id+'_'+c).delete().catch(()=>{});throw err}
+  }catch(err){failed++}
+ }
+ if(!key||who!==w)return;await render();if(failed)$('status').textContent=failed+' file(s) didn’t save. Check your internet and try again.';else if(note)$('status').textContent=note;
 };
 function lock(){session++;key=null;pin='';first='';who=null;busy=false;delete $('stage').dataset.pick;dots();urls.forEach(URL.revokeObjectURL);urls=[];$('grid').textContent='';$('strip').replaceChildren();$('view').hidden=true;$('box').hidden=true;$('lock').hidden=false;$('msg').textContent='Who’s there?'}
 $('lockBtn').onclick=lock;
 $('other').onclick=async()=>{view=view===who?(who==='anis'?'riri':'anis'):who;$('grid').textContent='';$('status').textContent='Loading…';try{await render()}catch(e){$('status').textContent='Couldn’t load. Check your internet.'}};
-$('close').onclick=()=>$('view').hidden=true;
-$('del').onclick=async()=>{if($('del').textContent==='Delete'){$('del').textContent='Tap again to delete';return}try{await doc(ids[at()]).delete()}catch(e){$('del').textContent='Couldn’t delete';return}$('view').hidden=true;render()};
+$('close').onclick=()=>{$('strip').replaceChildren();$('view').hidden=true};
+$('del').onclick=async()=>{if($('del').textContent==='Delete'){$('del').textContent='Tap again to delete';return}try{const it=items[at()];await doc(it.id).delete();for(let c=0;c<(it.n||0);c++)await db.doc(base+it.owner+'_v/'+it.id+'_'+c).delete()}catch(e){$('del').textContent='Couldn’t delete';return}$('view').hidden=true;render()};
 for(const n of ['anis','riri'])$('c-'+n).onclick=()=>document.querySelector('[data-w='+n+']').click();
 const humans={};
 for(const n of ['anis','riri'])humans[n]=$('c-'+n).src;
