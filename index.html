@@ -62,6 +62,10 @@ button:active,.btn:active{transform:scale(.88)}
 @keyframes mad{25%{transform:translateX(-4px) rotate(-5deg)}75%{transform:translateX(4px) rotate(5deg)}}
 #strip .vid,#strip video{flex:0 0 100%;width:100%;height:100%;object-fit:contain;scroll-snap-align:center;scroll-snap-stop:always;display:flex;align-items:center;justify-content:center}
 .film{aspect-ratio:1;display:flex;align-items:center;justify-content:center;font-size:52px;background:#43213a}
+.pola{position:relative}
+.badge{position:absolute;right:12px;bottom:32px;background:#0009;color:#fff;border-radius:99px;padding:2px 10px;font-size:14px}
+#strip .vid{flex-direction:column;gap:16px}
+#strip .vid img{flex:none;width:100%;height:70%;object-fit:contain}
 .heart{position:fixed;bottom:-40px;color:var(--pink);opacity:.45;animation:float linear infinite;pointer-events:none}
 @keyframes float{to{transform:translateY(-110vh) rotate(40deg)}}
 @keyframes beat{15%{transform:scale(1.2)}30%{transform:scale(1)}}
@@ -160,21 +164,53 @@ async function render(){
  for(const [i,d] of all.entries()){const id=d.id;
   const x=d.data();let url=null;
   if(!x.v){const data=await unseal(x,ck);if(s!==session||!key)return;url=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));urls.push(url)}
-  items[i]={id,url,n:x.n,type:x.type,owner:view};
+  let pic=url;
+  if(x.v&&x.t){const data=await unseal(x.t,ck);if(s!==session||!key)return;pic=URL.createObjectURL(new Blob([data],{type:'image/jpeg'}));urls.push(pic)}
+  items[i]={id,url,pic,x,n:x.n,type:x.type,owner:view};
+  
   const b=document.createElement('div');b.className='pola';b.style.animationDelay=i*.07+'s';b.style.rotate=(i%2?3:-3)+'deg';b.tabIndex=0;
-  let img;if(url){img=new Image();img.src=url;img.alt='Photo '+(i+1)}else{img=document.createElement('div');img.className='film';img.textContent='🎬'}b.append(img);
+  b.append(picture(pic,i));if(x.v){const g=document.createElement('span');g.className='badge';g.textContent='▶';b.append(g)}
   b.onclick=()=>show(i);
   ids[i]=id;
   $('grid').append(b);
  }
+ addPosters(s);
+}
+function picture(src,i){
+ if(src){const m=new Image();m.src=src;m.alt='Memory '+(i+1);return m}
+ const d=document.createElement('div');d.className='film';d.textContent='🎬';return d;
+}
+async function load(it,tick){const parts=[];for(let c=0;c<it.n;c++){if(tick)tick(c);const snap=await db.doc(base+it.owner+'_v/'+it.id+'_'+c).get();parts.push(await unseal(snap.data(),ck))}return parts}
+async function poster(blob){
+ const v=document.createElement('video'),u=URL.createObjectURL(blob);v.muted=true;v.playsInline=true;v.preload='auto';v.src=u;
+ try{
+  await Promise.race([(async()=>{await v.play();await new Promise(r=>setTimeout(r,300));v.pause()})(),new Promise((_,no)=>setTimeout(no,8000))]);
+  if(!v.videoWidth)return null;
+  const r=Math.min(1,600/Math.max(v.videoWidth,v.videoHeight)),c=document.createElement('canvas');c.width=v.videoWidth*r;c.height=v.videoHeight*r;c.getContext('2d').drawImage(v,0,0,c.width,c.height);
+  return await(await new Promise(ok=>c.toBlob(ok,'image/jpeg',.7))).arrayBuffer();
+ }catch(e){return null}finally{v.removeAttribute('src');v.load();URL.revokeObjectURL(u)}
+}
+async function addPosters(s){
+ for(const [i,it] of items.entries()){
+  if(s!==session||!key)return;
+  if(!it||!it.x.v||it.pic)continue;
+  try{
+   const p=await poster(new Blob(await load(it),{type:it.type}));
+   if(!p||s!==session||!key)continue;
+   await db.doc(base+it.owner+'/'+it.id).set({...it.x,t:await seal(p,ck)});
+   if(s!==session||!key)return;
+   it.pic=URL.createObjectURL(new Blob([p],{type:'image/jpeg'}));urls.push(it.pic);
+   const film=$('grid').children[i].querySelector('.film');if(film)film.replaceWith(picture(it.pic,i));
+  }catch(e){}
+ }
 }
 function slide(it){
  if(it.url){const m=new Image();m.src=it.url;m.alt='Photo';return m}
- const box=document.createElement('div');box.className='vid';
+ const box=document.createElement('div');box.className='vid';if(it.pic){const m=new Image();m.src=it.pic;m.alt='Video';box.append(m)}
  const b=document.createElement('button');b.className='go';b.textContent='▶ Play video';box.append(b);
  b.onclick=async()=>{b.disabled=true;const s=session;
-  try{const parts=[];for(let c=0;c<it.n;c++){b.textContent='Loading… '+Math.round(c/it.n*100)+'%';const snap=await db.doc(base+it.owner+'_v/'+it.id+'_'+c).get();parts.push(await unseal(snap.data(),ck));if(s!==session||!box.isConnected)return}
-   const v=document.createElement('video');v.controls=true;v.playsInline=true;v.src=URL.createObjectURL(new Blob(parts,{type:it.type}));urls.push(v.src);box.replaceWith(v);v.play().catch(()=>{})}
+  try{const parts=await load(it,c=>b.textContent='Loading… '+Math.round(c/it.n*100)+'%');if(s!==session||!box.isConnected)return;
+   const v=document.createElement('video');v.controls=true;v.playsInline=true;v.src=URL.createObjectURL(new Blob(parts,{type:it.type}));urls.push(v.src);box.replaceWith(v);v.poster=it.pic||'';v.play().catch(()=>{})}
   catch(e){b.disabled=false;b.textContent='Couldn’t load. Tap to retry'}
  };
  return box;
@@ -199,7 +235,7 @@ $('file').onchange=async e=>{
    const n=Math.ceil(f.size/PART);
    try{
     for(let c=0;c<n;c++){$('status').textContent='Saving video… '+Math.round(c/n*100)+'%';await db.doc(base+w+'_v/'+id+'_'+c).set(await seal(await f.slice(c*PART,(c+1)*PART).arrayBuffer(),ck))}
-    await db.doc(base+w+'/'+id).set({v:1,n,type:f.type})
+    const p=await poster(f);await db.doc(base+w+'/'+id).set({v:1,n,type:f.type,t:p?await seal(p,ck):null})
    }catch(err){for(let c=0;c<n;c++)db.doc(base+w+'_v/'+id+'_'+c).delete().catch(()=>{});throw err}
   }catch(err){failed++}
  }
